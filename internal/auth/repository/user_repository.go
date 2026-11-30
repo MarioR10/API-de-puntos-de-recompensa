@@ -23,6 +23,8 @@ var (
 	sqlFindUser string
 )
 
+const emailUniqueConstraint = "users_email_key"
+
 // Implementacion concreta de la interfaz
 // Tiene dos campos: el pool de conexiones para la base de datos
 // la query a ejecutar
@@ -66,7 +68,7 @@ func (repo *UserRepository) CreateUser(ctx context.Context, user domain.User) (d
 	var pgxErr *pgconn.PgError
 
 	//Validamos si es un error de tipo PgError, si lo es verificamos si ese error postgres es debido a una violacion a UNIQUE
-	if errors.As(err, &pgxErr) && pgxErr.Code == "23505" {
+	if errors.As(err, &pgxErr) && pgxErr.Code == "23505" && pgxErr.ConstraintName == emailUniqueConstraint {
 		return domain.User{}, fmt.Errorf("insertando usuario: %w", domain.ErrEmailAlreadyExists)
 	}
 
