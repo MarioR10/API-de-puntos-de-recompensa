@@ -65,14 +65,13 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, data any) error {
 	// 3.3 Lee el JSON desde r.Body, lo interpreta y mapea sus datos al objeto Go recibido en data.
 	err := decode.Decode(data)
 
+	//Creamos variables que apuntan a un tipo de error especifico
+	var syntaxError *json.SyntaxError
+	var unmarshalTypeError *json.UnmarshalTypeError
+	var maxBytesError *http.MaxBytesError
+
 	//Si algo salio mal en la decodificacion, identificamos las posibles causas que pudieron ocurrir
 	if err != nil {
-
-		//Creamos variables que apuntan a un tipo de error especifico
-		var syntaxError *json.SyntaxError
-		var unmarshalTypeError *json.UnmarshalTypeError
-		var maxBytesError *http.MaxBytesError
-
 		switch {
 		// .As(...) → sabemos que ocurrió un error, pero queremos responder:
 		// "¿Este error es del tipo que estoy buscando?"
@@ -136,8 +135,24 @@ func decodeJSONBody(w http.ResponseWriter, r *http.Request, data any) error {
 	//ya que realmente no necesitamos los valores que tiene el segundo JSON solo queremos validar que nos devuelve
 	err = decode.Decode(&struct{}{})
 	if !errors.Is(err, io.EOF) {
-		msg := "Request body must only contain a single JSON object"
-		return &malformedRequest{status: http.StatusBadRequest, message: msg}
+		switch {
+
+		case
+			err == nil,
+			strings.HasPrefix(err.Error(), "json: unknown field "),
+			errors.As(err, &syntaxError),
+			errors.As(err, &unmarshalTypeError),
+			errors.Is(err, io.ErrUnexpectedEOF):
+			msg := "Request body must only contain a single JSON object"
+			return &malformedRequest{status: http.StatusBadRequest, message: msg}
+
+		case errors.As(err, &maxBytesError):
+			msg := fmt.Sprintf("Request body must not be larger than %d bytes", maxBytesError.Limit)
+			return &malformedRequest{status: http.StatusRequestEntityTooLarge, message: msg}
+
+		default:
+			return err
+		}
 
 	}
 	return nil
