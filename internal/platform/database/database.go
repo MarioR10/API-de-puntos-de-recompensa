@@ -18,11 +18,13 @@ const (
 // Arma y verifica un pool de conexiones a postgres
 func NewPool(ctx context.Context, config ConfigDSN) (*pgxpool.Pool, error) {
 
-	//Obtenemos la conexion a la base de datos
-	strconn := BuildDSN(config)
-
 	//Crea el pool de conexiones: es perezozo, todavia no garantiza que Postgres responda
-	pool, err := pgxpool.New(ctx, strconn)
+	configurationDSN, err := MapperDSN(config)
+	if err != nil {
+		return nil, err
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, configurationDSN)
+
 	if err != nil {
 		return nil, fmt.Errorf("creando pool de conexiones: %w", err)
 	}
@@ -44,17 +46,35 @@ func BuildDSN(config ConfigDSN) string {
 	//Plantilla para la dsn
 	//La dejamos aca y no en el archivo de propiedades para no depender de una plantilla externa que alguien puede
 	//modificar y cambiar el orden
-	connection := "host=%s port=%d user=%s password=%s dbname=%s sslmode=%s"
+	connection := "host=%s port=%d sslmode=%s"
 
 	strconnection := fmt.Sprintf(connection,
 		config.Host,
 		config.Port,
-		config.User,
-		config.Password,
-		config.DBName,
 		config.SSLMode,
 	)
 	return strconnection
+}
+
+// Metodo que nos ayuda a construir el struct config de pgxpool
+func MapperDSN(input ConfigDSN) (*pgxpool.Config, error) {
+
+	//obtenemos la conection string parcial
+	partialConnection := BuildDSN(input)
+
+	//construimos el objeto de configuracion
+	configurationsDSN, err := pgxpool.ParseConfig(partialConnection)
+
+	if err != nil {
+		return nil, fmt.Errorf("al construir la connection string: %w", err)
+	}
+
+	//configuremos los campos adicionales que no estan dentro de la conexion parcial
+	configurationsDSN.ConnConfig.User = input.User
+	configurationsDSN.ConnConfig.Password = input.Password
+	configurationsDSN.ConnConfig.Database = input.DBName
+
+	return configurationsDSN, nil
 }
 
 type ConfigDSN struct {
