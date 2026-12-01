@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -19,18 +20,33 @@ import (
 )
 
 type MockUserService struct {
-	err    error
-	user   domain.User
-	called bool
+	err            error
+	user           domain.User
+	calledRegister bool
+	calledLogin    bool
+	email          string
+	password       string
 }
 
 func (m *MockUserService) Register(ctx context.Context, email, password string) (domain.User, error) {
 
-	m.called = true
+	m.calledRegister = true
 	if m.err != nil {
 		return domain.User{}, m.err
 	}
 	return m.user, nil
+}
+
+func (m *MockUserService) Login(ctx context.Context, email, password string) error {
+
+	m.calledLogin = true
+	m.email = email
+	m.password = password
+
+	if m.err != nil {
+		return m.err
+	}
+	return nil
 }
 
 func TestAuthHandler_Register(t *testing.T) {
@@ -253,8 +269,8 @@ func TestAuthHandler_Register(t *testing.T) {
 				t.Fatalf("code  %v, se espera un %v", response.Code, tt.wantCode)
 			}
 
-			if serviceMock.called != tt.wantCalled {
-				t.Fatalf("servicio llamado = %v, se esperaba %v", serviceMock.called, tt.wantCalled)
+			if serviceMock.calledRegister != tt.wantCalled {
+				t.Fatalf("servicio llamado = %v, se esperaba %v", serviceMock.calledRegister, tt.wantCalled)
 			}
 
 			if response.Header().Get("content-type") != tt.wantContentType {
@@ -362,5 +378,210 @@ func TestAuthHandler_Register(t *testing.T) {
 			}
 
 		})
+	}
+}
+
+func TestAuthHandler_Login(t *testing.T) {
+
+	validBody := `{"email": "mariotest@gmail.com", "password": "1234567"}`
+	dummyErr := errors.New("error")
+	test := []struct {
+		name            string
+		email           string
+		password        string
+		contentType     string
+		body            string
+		wantCode        int
+		wantCalled      bool
+		wantContentType string
+		wantProblem     errorResponse
+		bodyReader      io.Reader
+		serverErr       error
+	}{
+		{
+			name:            "Login success",
+			email:           "mariotest@gmail.com",
+			password:        "1234567",
+			contentType:     "application/json",
+			body:            validBody,
+			wantCode:        http.StatusNoContent,
+			wantCalled:      true,
+			wantContentType: "",
+		},
+		{
+			name:        "Invalid credentials",
+			email:       "mariotest@gmail.com",
+			password:    "1234567",
+			contentType: "application/json",
+			body:        validBody,
+			wantCode:    http.StatusBadRequest,
+			wantCalled:  true,
+			wantProblem: errorResponse{
+				Type:   "about:blank",
+				Title:  http.StatusText(http.StatusBadRequest),
+				Status: 400,
+				Detail: "Bad credentials",
+			},
+			wantContentType: "application/problem+json",
+			serverErr:       fmt.Errorf("error en el login %w", domain.ErrInvalidCredentials),
+		},
+		{
+			name:        "general error",
+			email:       "mariotest@gmail.com",
+			password:    "1234567",
+			contentType: "application/json",
+			body:        validBody,
+			wantCode:    http.StatusInternalServerError,
+			wantCalled:  true,
+			wantProblem: errorResponse{
+				Type:   "about:blank",
+				Title:  http.StatusText(http.StatusInternalServerError),
+				Status: 500,
+				Detail: "An unexpected error occurred on our end. Please try again",
+			},
+			wantContentType: "application/problem+json",
+			serverErr:       fmt.Errorf("mientras se iniciaba sesion: %w", dummyErr),
+		},
+		{
+			name:        "empty email",
+			email:       "",
+			password:    "1234567",
+			contentType: "application/json",
+			body:        `{"email": "", "password": "1234567"}`,
+			wantCode:    http.StatusBadRequest,
+			wantCalled:  false,
+			wantProblem: errorResponse{
+				Type:   "about:blank",
+				Title:  http.StatusText(http.StatusBadRequest),
+				Status: 400,
+				Detail: "the email is required to log in",
+			},
+			wantContentType: "application/problem+json",
+			serverErr:       nil,
+		},
+		{
+			name:        "empty password",
+			email:       "mariotest@gmail.com",
+			password:    "",
+			contentType: "application/json",
+			body:        `{"email": "mariotest@gmail.com", "password": ""}`,
+			wantCode:    http.StatusBadRequest,
+			wantCalled:  false,
+			wantProblem: errorResponse{
+				Type:   "about:blank",
+				Title:  http.StatusText(http.StatusBadRequest),
+				Status: 400,
+				Detail: "the password is required to log in",
+			},
+			wantContentType: "application/problem+json",
+			serverErr:       nil,
+		},
+		{
+			name:        "invalid content-type",
+			contentType: "application/jsonnnn",
+			body:        validBody,
+			wantCode:    http.StatusUnsupportedMediaType,
+			wantCalled:  false,
+			wantProblem: errorResponse{
+				Type:   "about:blank",
+				Title:  http.StatusText(http.StatusUnsupportedMediaType),
+				Status: 415,
+				Detail: "Content-Type header differs from application/json",
+			},
+			wantContentType: "application/problem+json",
+			serverErr:       nil,
+		},
+	}
+
+	for _, tt := range test {
+
+		t.Run(tt.name, func(t *testing.T) {
+
+			//Configuraciones iniciales
+
+			//1. Creamos el reader
+			reader := strings.NewReader(tt.body)
+
+			//2. Creamos la request
+			request := httptest.NewRequest(
+				http.MethodPost,
+				"/v1/auth/login",
+				reader,
+			)
+
+			//3. Asiganamos headers
+			if tt.contentType != "" {
+				request.Header.Set("Content-Type", tt.contentType)
+			}
+
+			//Creamos el recoder que escribira la respuesta
+			response := httptest.NewRecorder()
+
+			//Creacion de dependencias que ocupa el servicio
+			logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+			serviceMock := &MockUserService{
+				err: tt.serverErr,
+			}
+			handler := NewAuthHandler(serviceMock, logger)
+			handler.Login(response, request)
+
+			//Validaciones para el caso login
+			if response.Code != tt.wantCode {
+				t.Fatalf("code obtenido %v, se esperaba: %v", response.Code, tt.wantCode)
+			}
+
+			if serviceMock.calledLogin != tt.wantCalled {
+				t.Fatalf("se obtuvo %v al llamdo, se esperava %v", serviceMock.calledLogin, tt.wantCalled)
+			}
+
+			if response.Header().Get("Content-Type") != tt.wantContentType {
+				t.Fatalf("se obtuvo %v, y se esperaba: %v", response.Header().Get("Content-Type"), tt.wantContentType)
+			}
+
+			if tt.wantCalled {
+
+				if serviceMock.email != tt.email {
+					t.Fatalf("se obtuvo %v, y se esperaba %v", serviceMock.email, tt.email)
+				}
+
+				if serviceMock.password != tt.password {
+					t.Fatalf("se obtuvo %v, y se esperaba %v", serviceMock.password, tt.password)
+				}
+
+			}
+
+			if tt.wantCode == http.StatusNoContent {
+				if response.Body.Len() != 0 {
+					t.Fatal("se esperaba un body vacio")
+				}
+				return
+			}
+
+			errResponse := &errorResponse{}
+			err := json.NewDecoder(response.Body).Decode(errResponse)
+			if err != nil {
+				t.Fatalf("Hubo un problema al decodificar el JSON : %s", err)
+			}
+
+			if errResponse.Detail != tt.wantProblem.Detail {
+				t.Fatalf("Se obtuvo %v, y se esperaba %v", errResponse.Detail, tt.wantProblem.Detail)
+			}
+
+			if errResponse.Type != tt.wantProblem.Type {
+				t.Fatalf("Se obtuvo %v, y se esperaba %v", errResponse.Type, tt.wantProblem.Type)
+
+			}
+
+			if errResponse.Title != tt.wantProblem.Title {
+				t.Fatalf("Se obtuvo %v, y se esperaba %v", errResponse.Title, tt.wantProblem.Title)
+
+			}
+
+			if errResponse.Status != tt.wantCode {
+				t.Fatalf("Se obtuvo %v, y se esperaba %v", errResponse.Status, tt.wantCode)
+
+			}
+		})
+
 	}
 }

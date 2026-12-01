@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"fmt"
 	"log"
 	"log/slog"
@@ -9,8 +8,7 @@ import (
 
 	"github.com/MarioR10/Proyecto-Go/internal/config"
 	"github.com/MarioR10/Proyecto-Go/internal/platform/database"
-
-	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
 
@@ -37,14 +35,19 @@ func run() error {
 		SSLMode:  cfg.GetString("database.postgres.sslmode"),
 	}
 
-	// Abrimos la conexión mediante la interfaz estándar (database/sql) que exige Goose,
-	// utilizando internamente el driver 'pgx' de PostgreSQL y pasando el DSN (connection string).
-	db, err := sql.Open("pgx", database.BuildDSN(parameters))
+	err = parameters.ValidateDatabaseParameters()
 	if err != nil {
-		return fmt.Errorf("abriendo una conexion: %w", err)
+		return fmt.Errorf("validando los parametros de la base de datos: %w", err)
 	}
-	// Garantizamos que la conexión se cierre al finalizar la función, sin importar cómo termine.
 
+	// Abrimos la conexión
+	configurationDSN, err := database.MapperDSN(parameters)
+	if err != nil {
+		return err
+	}
+	db := stdlib.OpenDB(*configurationDSN.ConnConfig)
+
+	// Garantizamos que la conexión se cierre al finalizar la función, sin importar cómo termine.
 	// defer recibe una llamada a una función y pospone su ejecución hasta que run() termine.
 	// Por ejemplo, defer db.Close() le indica a Go que ejecute db.Close() al finalizar run().
 	// Como necesitamos manejar el error que devuelve db.Close(), en lugar de llamar directamente

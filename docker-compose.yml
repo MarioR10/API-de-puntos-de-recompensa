@@ -9,7 +9,7 @@ services:
       POSTGRES_PASSWORD: puntos_local_dev #CONTRASEÑA
       POSTGRES_DB: puntos #BASE DE DATOS (LA CREA AUTOMATICAMENTE)
     ports:
-      - "5432:5432"    #IZQUEIRDA EL PUERTO DE LA COMPUTADORA, DERECHA EL PUERTO DEL CONTENEDOR
+      - "127.0.0.1:5432:5432"    #IZQUEIRDA EL PUERTO DE LA COMPUTADORA, DERECHA EL PUERTO DEL CONTENEDOR
     volumes:
       - postgres-data:/var/lib/postgresql/data #CARPETA VIRTUAL CON RUTA INTERNA DONDE POSTGRES ALMACENA LOS DATOS PARA QUE SE PERSISTAN
     healthcheck: #MONITOREO DE SALUD, CADA 5 SEGUNDOS EJECUTA EL COMANDO pg_isready PARA VERIFICAR QUE LA DB ENCENDIO Y ESTA LISTA PARA RECIBIR CONEXIONES
@@ -21,7 +21,7 @@ services:
     image: redis:7-alpine
     container_name: puntos-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
