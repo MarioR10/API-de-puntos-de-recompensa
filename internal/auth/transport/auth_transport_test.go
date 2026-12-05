@@ -1,7 +1,6 @@
 package transport
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,36 +17,6 @@ import (
 	"github.com/MarioR10/Proyecto-Go/internal/auth/domain"
 	"github.com/google/uuid"
 )
-
-type MockUserService struct {
-	err            error
-	user           domain.User
-	calledRegister bool
-	calledLogin    bool
-	email          string
-	password       string
-}
-
-func (m *MockUserService) Register(ctx context.Context, email, password string) (domain.User, error) {
-
-	m.calledRegister = true
-	if m.err != nil {
-		return domain.User{}, m.err
-	}
-	return m.user, nil
-}
-
-func (m *MockUserService) Login(ctx context.Context, email, password string) error {
-
-	m.calledLogin = true
-	m.email = email
-	m.password = password
-
-	if m.err != nil {
-		return m.err
-	}
-	return nil
-}
 
 func TestAuthHandler_Register(t *testing.T) {
 

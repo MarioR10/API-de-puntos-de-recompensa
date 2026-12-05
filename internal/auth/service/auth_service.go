@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/MarioR10/Proyecto-Go/internal/auth/domain"
@@ -20,19 +21,25 @@ const (
 
 type AuthService struct {
 	repository    domain.UserRepository
+	tokenIssuer   TokenIssuer
 	cost          int
 	referenceHash string
 }
 
-func NewAuthService(repository domain.UserRepository, cost int) (*AuthService, error) {
+func NewAuthService(repository domain.UserRepository, cost int, issuer TokenIssuer) (*AuthService, error) {
 
+	//validamos que el emisor no sea nil, porque llamar un metodo sobre una interfaz nil provoca panic, es mejor fallar rapido
+	if issuer == nil {
+		return nil, errors.New("un emisor de tokens es requerido en este punto") //no viene envuelto porque nace aca, envolverlo es para simular para añadir contexto de donde viene
+	}
 	//Generamos el hash de referencia
 	referenceHash, err := bcrypt.GenerateFromPassword([]byte(passwordReferenceHash), cost)
 	if err != nil {
 		return nil, fmt.Errorf("generando hash de referencia: %w", err)
 
 	}
-	return &AuthService{repository: repository, cost: cost, referenceHash: string(referenceHash)}, nil
+
+	return &AuthService{repository: repository, cost: cost, referenceHash: string(referenceHash), tokenIssuer: issuer}, nil
 }
 
 func (s *AuthService) Register(ctx context.Context, email, password string) (domain.User, error) {
@@ -84,7 +91,7 @@ func (s *AuthService) Register(ctx context.Context, email, password string) (dom
 
 }
 
-func (s *AuthService) Login(ctx context.Context, email, password string) error {
+func (s *AuthService) Login(ctx context.Context, email, password string) (AuthTokens, error) {
 
 	// 1. Normalizamos el email
 	emailNormalized := normalizeEmail(email)
@@ -94,7 +101,7 @@ func (s *AuthService) Login(ctx context.Context, email, password string) error {
 	// aceptar la contraseña correcta aunque tenga texto extra al final.
 	//Rechazamos las entradas que lo superen  para mantener el mismo límite que aplicamos en el registro.
 	if len(password) > maxPasswordBytes {
-		return fmt.Errorf("mientras se validaba la contraseña: %w", domain.ErrInvalidCredentials)
+		return AuthTokens{}, fmt.Errorf("mientras se validaba la contraseña: %w", domain.ErrInvalidCredentials)
 	}
 
 	//3. Obtenemos el usuario llamando al repositorio
@@ -108,11 +115,11 @@ func (s *AuthService) Login(ctx context.Context, email, password string) error {
 		_ = bcrypt.CompareHashAndPassword([]byte(s.referenceHash), []byte(password))
 
 		//siempre al salir en este caso retornamos error
-		return fmt.Errorf("mientras se iniciaba sesion: %w", domain.ErrInvalidCredentials)
+		return AuthTokens{}, fmt.Errorf("mientras se iniciaba sesion: %w", domain.ErrInvalidCredentials)
 	}
 	//2. cualquier otro error
 	if err != nil {
-		return fmt.Errorf("mientras se iniciaba sesion: %w", err)
+		return AuthTokens{}, fmt.Errorf("mientras se iniciaba sesion: %w", err)
 	}
 
 	//4.Una vez obtenido el usuario y validada la longitud de la contraseñá,  validamos la contraseña
@@ -120,12 +127,21 @@ func (s *AuthService) Login(ctx context.Context, email, password string) error {
 
 	//validemos el error obtenido, con este metodo podemos tener diversos errores, dividamos el resto del de credenciales invalidas
 	if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-		return fmt.Errorf("mientras se iniciaba sesion: %w", domain.ErrInvalidCredentials)
+		return AuthTokens{}, fmt.Errorf("mientras se iniciaba sesion: %w", domain.ErrInvalidCredentials)
 	}
 	if err != nil {
-		return fmt.Errorf("mientras se iniciaba sesion: %w", err)
+		return AuthTokens{}, fmt.Errorf("mientras se iniciaba sesion: %w", err)
 	}
-	return nil
+
+	//Una vez verificadas las credenciales del cliente, podemos emitir el JWT
+	accessToken, expiresAt, err := s.tokenIssuer.IssueAccessToken(user.ID)
+	if err != nil {
+		return AuthTokens{}, fmt.Errorf("mientras se iniciaba sesion: %w", err)
+	}
+	return AuthTokens{
+		AccessToken: accessToken,
+		ExpiresAt:   expiresAt,
+	}, nil
 }
 
 // funcion helper, normalizamos el email
@@ -153,4 +169,9 @@ func minAndMaxPasswordLength(password string) error {
 
 	return nil
 
+}
+
+type AuthTokens struct {
+	AccessToken string
+	ExpiresAt   time.Time
 }

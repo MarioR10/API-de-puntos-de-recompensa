@@ -13,38 +13,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// MOCK FALSO DEL REPOSITORIO
-type MockUserRepository struct {
-	err          error       //permite simular un fallo del repositorio.
-	saved        domain.User //permite inspeccionar qué usuario recibió el repositorio.
-	createCalled bool        //permite verificar si el servicio llegó a invocar CreateUser.
-	findCalled   bool
-	findEmail    string
-	foundUser    domain.User
-}
-
-func (m *MockUserRepository) CreateUser(ctx context.Context, user domain.User) (domain.User, error) {
-
-	m.createCalled = true
-	m.saved = user
-	if m.err != nil {
-		return domain.User{}, m.err
-	}
-	return user, nil
-}
-
-func (m *MockUserRepository) FindByEmail(ctx context.Context, email string) (domain.User, error) {
-
-	m.findCalled = true
-	m.findEmail = email
-
-	if m.err != nil {
-		return domain.User{}, m.err
-	}
-	return m.foundUser, nil
-
-}
-
 func TestNewAuthService(t *testing.T) {
 
 	invalidCost := bcrypt.MaxCost + 1
@@ -74,16 +42,16 @@ func TestNewAuthService(t *testing.T) {
 			//PREPARACIONES
 			//1. El repository
 			repoMock := MockUserRepository{}
+			tokenMock := MockTokenIssuer{}
 
 			//2. Creamos el servicio
-			service, err := NewAuthService(&repoMock, tt.cost)
+			service, err := NewAuthService(&repoMock, tt.cost, &tokenMock)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error recibido = %v, se esperaba %v", err, tt.wantErr)
 			}
 
 			if tt.wantErr != nil {
-
 				if service != nil {
 					t.Fatalf("se esperaba que el servicio fuera nil")
 				}
@@ -113,7 +81,6 @@ func TestNewAuthService(t *testing.T) {
 			if cost != tt.cost {
 				t.Fatalf("los hash de referencia se genero con costos diferentes, se uso: %d, y se esperaba: %d", cost, tt.cost)
 			}
-
 		})
 
 	}
@@ -207,7 +174,8 @@ func TestAuthService_Register(t *testing.T) {
 	for _, tt := range test {
 		t.Run(tt.name, func(t *testing.T) {
 			repo := &MockUserRepository{err: tt.repoErr}
-			svc, err := NewAuthService(repo, bcrypt.MinCost)
+			tokenMock := &MockTokenIssuer{}
+			svc, err := NewAuthService(repo, bcrypt.MinCost, tokenMock)
 
 			if err != nil {
 				t.Fatalf("Error al cargar el servicio: %v", err)
@@ -251,106 +219,156 @@ func TestAuthService_Register(t *testing.T) {
 }
 
 func TestAuthService_Login(t *testing.T) {
+
+	accessToken := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJteS1hdXRoLXNlcnZlciIsInN1YiI6ImpvaG4iLCJhdWQiOiJteS1hcGkiLCJqdGkiOiIwMTliOGYzZS00YzJhLTdkMWUtOWEzYi01ZjZjN2Q4ZTlhMGIiLCJpYXQiOjE3NjQ4NjAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.ZmlybWEtZmFsc2EtcGFyYS1wcnVlYmFzLTEyMzQ1Njc4OTA"
+	expDateToken := time.Date(2026, time.December, 4, 20, 0, 0, 0, time.UTC)
 	var errDummy = errors.New("la base de datos no responde")
+	var errDummyToken = errors.New("error al emitir token")
+
 	test := []struct {
 		name              string
 		email             string
 		wantEmail         string
-		password          string
-		passwordValid     string
+		passwordLogin     string
+		storedPassword    string
 		repoErr           error
 		wantErr           error
 		wantCalled        bool
 		storedInvalidHash string
+		wantCalleIssuer   bool
+		wantToken         string
+		wantTokenTLL      time.Time
+		issuerErr         error
 	}{
 		{
-			name:          "Valid login for User",
-			email:         `Mariojose@Gmail.com`,
-			wantEmail:     "mariojose@gmail.com",
-			password:      `clave-segura-123`,
-			passwordValid: `clave-segura-123`,
-			repoErr:       nil,
-			wantErr:       nil,
-			wantCalled:    true,
+			name:            "Valid login for User",
+			email:           `Mariojose@Gmail.com`,
+			wantEmail:       "mariojose@gmail.com",
+			passwordLogin:   `clave-segura-123`,
+			storedPassword:  `clave-segura-123`,
+			repoErr:         nil,
+			wantErr:         nil,
+			wantCalled:      true,
+			wantCalleIssuer: true,
+			wantToken:       accessToken,
+			wantTokenTLL:    expDateToken,
 		},
 		{
-			name:          "User not found",
-			email:         "Mariojose@Gmail.com",
-			wantEmail:     "mariojose@gmail.com",
-			password:      "clave-segura-123",
-			passwordValid: `clave-segura-123`,
-			repoErr:       domain.ErrUserNotFound,
-			wantErr:       domain.ErrInvalidCredentials,
-			wantCalled:    true,
+			name:            "User not found",
+			email:           "Mariojose@Gmail.com",
+			wantEmail:       "mariojose@gmail.com",
+			passwordLogin:   "clave-segura-123",
+			storedPassword:  `clave-segura-123`,
+			repoErr:         domain.ErrUserNotFound,
+			wantErr:         domain.ErrInvalidCredentials,
+			wantCalled:      true,
+			wantCalleIssuer: false,
+			wantToken:       "",
+			wantTokenTLL:    time.Time{},
 		},
 		{
-			name:          "Invalid password",
-			email:         "Mariojose@Gmail.com",
-			wantEmail:     "mariojose@gmail.com",
-			password:      "clave-segura-123456",
-			passwordValid: `clave-segura-123`,
-			repoErr:       nil,
-			wantErr:       domain.ErrInvalidCredentials,
-			wantCalled:    true,
+			name:            "Invalid password",
+			email:           "Mariojose@Gmail.com",
+			wantEmail:       "mariojose@gmail.com",
+			passwordLogin:   "clave-segura-123456",
+			storedPassword:  `clave-segura-123`,
+			repoErr:         nil,
+			wantErr:         domain.ErrInvalidCredentials,
+			wantCalled:      true,
+			wantCalleIssuer: false,
+			wantToken:       "",
+			wantTokenTLL:    time.Time{},
 		},
 		{
-			name:          "Repository failure",
-			email:         "Mariojose@Gmail.com",
-			wantEmail:     "mariojose@gmail.com",
-			password:      "clave-segura-123",
-			passwordValid: `clave-segura-123`,
-			repoErr:       errDummy,
-			wantErr:       errDummy,
-			wantCalled:    true,
+			name:            "Repository failure",
+			email:           "Mariojose@Gmail.com",
+			wantEmail:       "mariojose@gmail.com",
+			passwordLogin:   "clave-segura-123",
+			storedPassword:  `clave-segura-123`,
+			repoErr:         errDummy,
+			wantErr:         errDummy,
+			wantCalled:      true,
+			wantCalleIssuer: false,
+			wantToken:       "",
+			wantTokenTLL:    time.Time{},
 		},
 		{
-			name:          "Exactly 72 bytes",
-			email:         "MARIOJOSE@Gmail.com",
-			wantEmail:     "mariojose@gmail.com",
-			password:      strings.Repeat("a", 72),
-			passwordValid: strings.Repeat("a", 72),
-			repoErr:       nil,
-			wantErr:       nil,
-			wantCalled:    true,
+			name:            "Exactly 72 bytes",
+			email:           "MARIOJOSE@Gmail.com",
+			wantEmail:       "mariojose@gmail.com",
+			passwordLogin:   strings.Repeat("a", 72),
+			storedPassword:  strings.Repeat("a", 72),
+			repoErr:         nil,
+			wantErr:         nil,
+			wantCalled:      true,
+			wantCalleIssuer: true,
+			wantToken:       accessToken,
+			wantTokenTLL:    expDateToken,
 		},
 		{
-			name:          "More than 72 bytes",
-			email:         "MARIOJOSE@Gmail.com",
-			password:      strings.Repeat("a", 73),
-			passwordValid: strings.Repeat("a", 72),
-			repoErr:       nil,
-			wantErr:       domain.ErrInvalidCredentials,
-			wantCalled:    false,
+			name:            "More than 72 bytes",
+			email:           "MARIOJOSE@Gmail.com",
+			passwordLogin:   strings.Repeat("a", 73),
+			storedPassword:  strings.Repeat("a", 72),
+			repoErr:         nil,
+			wantErr:         domain.ErrInvalidCredentials,
+			wantCalled:      false,
+			wantCalleIssuer: false,
+			wantToken:       "",
+			wantTokenTLL:    time.Time{},
 		},
 		{
 			name:              "Hash malformed",
 			email:             "Mariojose@Gmail.com",
 			wantEmail:         "mariojose@gmail.com",
-			password:          "clave-segura-123",
-			passwordValid:     "short",
+			passwordLogin:     "clave-segura-123",
+			storedPassword:    "short",
 			repoErr:           nil,
 			wantErr:           bcrypt.ErrHashTooShort,
 			wantCalled:        true,
 			storedInvalidHash: "hashInvalido",
+			wantCalleIssuer:   false,
+			wantToken:         "",
+			wantTokenTLL:      time.Time{},
 		},
 		{
-			name:          "Recognizes ErrUserNotFound even when wrapped.",
-			email:         "Mariojose@Gmail.com",
-			wantEmail:     "mariojose@gmail.com",
-			password:      "clave-segura-123",
-			passwordValid: `clave-segura-123`,
-			repoErr:       fmt.Errorf("Error de dominio envuelto %w", domain.ErrUserNotFound),
-			wantErr:       domain.ErrInvalidCredentials,
-			wantCalled:    true,
+			name:            "Recognizes ErrUserNotFound even when wrapped.",
+			email:           "Mariojose@Gmail.com",
+			wantEmail:       "mariojose@gmail.com",
+			passwordLogin:   "clave-segura-123",
+			storedPassword:  `clave-segura-123`,
+			repoErr:         fmt.Errorf("Error de dominio envuelto %w", domain.ErrUserNotFound),
+			wantErr:         domain.ErrInvalidCredentials,
+			wantCalled:      true,
+			wantCalleIssuer: false,
+			wantToken:       "",
+			wantTokenTLL:    time.Time{},
 		},
 		{
-			name:       "Using the reference hash",
-			email:      "  Mariojose@Gmail.com",
-			wantEmail:  "mariojose@gmail.com",
-			password:   passwordReferenceHash,
-			repoErr:    domain.ErrUserNotFound,
-			wantErr:    domain.ErrInvalidCredentials,
-			wantCalled: true,
+			name:            "Using the reference hash",
+			email:           "  Mariojose@Gmail.com",
+			wantEmail:       "mariojose@gmail.com",
+			passwordLogin:   passwordReferenceHash,
+			repoErr:         domain.ErrUserNotFound,
+			wantErr:         domain.ErrInvalidCredentials,
+			wantCalled:      true,
+			wantCalleIssuer: false,
+			wantToken:       "",
+			wantTokenTLL:    time.Time{},
+		},
+		{
+			name:            "When issuing an access token",
+			email:           "  Mariojose@Gmail.com",
+			wantEmail:       "mariojose@gmail.com",
+			passwordLogin:   "clave-segura-123",
+			storedPassword:  `clave-segura-123`,
+			repoErr:         nil,
+			wantErr:         errDummyToken,
+			wantCalled:      true,
+			wantCalleIssuer: true,
+			wantToken:       "",
+			wantTokenTLL:    time.Time{},
+			issuerErr:       errDummyToken,
 		},
 	}
 
@@ -364,7 +382,7 @@ func TestAuthService_Login(t *testing.T) {
 
 			var hash string
 			if tt.storedInvalidHash == "" {
-				passwordBytes := []byte(tt.passwordValid)
+				passwordBytes := []byte(tt.storedPassword)
 				hashBytes, err := bcrypt.GenerateFromPassword(passwordBytes, bcrypt.MinCost)
 				if err != nil {
 					t.Fatalf("error al generar una contraseña valida")
@@ -385,15 +403,20 @@ func TestAuthService_Login(t *testing.T) {
 				},
 				err: tt.repoErr,
 			}
+			tokenMock := &MockTokenIssuer{
+				issuerErr: tt.issuerErr, //error dependiendo del caso, dummy o nil
+				token:     accessToken,  //valores fijos siempre
+				expDate:   expDateToken, //valores fijos siempre
+			}
 
 			//2.Creamos el servicio y ejecutamos el metodo a probar, pasamos los argumentos necesarios
-			service, err := NewAuthService(repo, bcrypt.MinCost)
+			service, err := NewAuthService(repo, bcrypt.MinCost, tokenMock)
 
 			if err != nil {
 				t.Fatalf("Error al cargar el servicio: %v", err)
 			}
 
-			err = service.Login(context.Background(), tt.email, tt.password)
+			authTokens, err := service.Login(context.Background(), tt.email, tt.passwordLogin)
 
 			//Comprobamos, el error
 			if !errors.Is(err, tt.wantErr) {
@@ -408,6 +431,18 @@ func TestAuthService_Login(t *testing.T) {
 			//Comprobamos que el email recibido por la búsqueda frente al esperado
 			if repo.findEmail != tt.wantEmail {
 				t.Fatalf("email recibido %q, se esperaba %q", repo.findEmail, tt.wantEmail)
+			}
+
+			//comprobaciones del token
+
+			if tokenMock.called != tt.wantCalleIssuer {
+				t.Fatalf("se obtuvo %v y se esperaba %v", tokenMock.called, tt.wantCalleIssuer)
+			}
+			if authTokens.AccessToken != tt.wantToken {
+				t.Fatalf("se obtuvo %s y se esperaba %s", authTokens.AccessToken, tt.wantToken)
+			}
+			if !authTokens.ExpiresAt.Equal(tt.wantTokenTLL) {
+				t.Fatalf("se obtuvo %s y se esperaba %s", authTokens.ExpiresAt, tt.wantTokenTLL)
 			}
 
 		})

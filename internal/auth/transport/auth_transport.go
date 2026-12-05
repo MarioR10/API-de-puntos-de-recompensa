@@ -12,11 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-type authService interface {
-	Register(ctx context.Context, email, password string) (domain.User, error)
-	Login(ctx context.Context, email, password string) error
-}
-
 //capa que traduce HTTP a negocio
 
 type AuthHandler struct {
