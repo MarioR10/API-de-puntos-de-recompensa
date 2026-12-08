@@ -26,11 +26,13 @@ type AuthService struct {
 	referenceHash string
 }
 
+var errNilTokenIssuer = errors.New("el emisor de tokens es vacio")
+
 func NewAuthService(repository domain.UserRepository, cost int, issuer TokenIssuer) (*AuthService, error) {
 
 	//validamos que el emisor no sea nil, porque llamar un metodo sobre una interfaz nil provoca panic, es mejor fallar rapido
 	if issuer == nil {
-		return nil, errors.New("un emisor de tokens es requerido en este punto") //no viene envuelto porque nace aca, envolverlo es para simular para añadir contexto de donde viene
+		return nil, errNilTokenIssuer //no viene envuelto porque nace aca, envolverlo es para simular para añadir contexto de donde viene
 	}
 	//Generamos el hash de referencia
 	referenceHash, err := bcrypt.GenerateFromPassword([]byte(passwordReferenceHash), cost)

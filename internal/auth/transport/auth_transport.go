@@ -19,6 +19,8 @@ type AuthHandler struct {
 	logger      *slog.Logger
 }
 
+const tokenType = "Bearer"
+
 func NewAuthHandler(authService authService, logger *slog.Logger) *AuthHandler {
 	return &AuthHandler{authService: authService, logger: logger}
 }
@@ -56,15 +58,29 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 
 	//3. Llamamos al servicio
-	err = h.authService.Login(r.Context(), request.Email, request.Password)
-
+	authToken, err := h.authService.Login(r.Context(), request.Email, request.Password)
 	if err != nil {
 		h.writeServiceError(r.Context(), w, err)
 		return
 	}
 
-	w.WriteHeader(http.StatusNoContent)
+	// Convertimos el resultado del service al DTO de respuesta HTTP
+	responseDTO := loginResponse{
+		AccessToken: authToken.AccessToken,
+		TokenType:   tokenType,
+		// expires_in debe ir en segundos restantes (RFC 6749, sección 5.1),
+		// pero el service devuelve una fecha (ExpiresAt, time.Time).
+		// No usamos time.Duration en el DTO porque JSON lo serializaría
+		// en nanosegundos (900000000000 en vez de 900).
+		// time.Until calcula lo que falta, desde el instante en que se llama hasta esa fecha;
+		//devuelve un Duration en nanosegundos el .Seconds()lo pasa a segundoscomo  float64
+		// y int() trunca/descarta los decimales.
+		ExpiresIn: int(time.Until(authToken.ExpiresAt).Seconds()),
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, responseDTO)
 }
+
 func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 
 	//Request
@@ -164,4 +180,10 @@ type registerResponse struct {
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+}
+
+type loginResponse struct {
+	AccessToken string `json:"access_token"`
+	TokenType   string `json:"token_type"`
+	ExpiresIn   int    `json:"expires_in"`
 }

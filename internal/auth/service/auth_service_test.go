@@ -20,6 +20,7 @@ func TestNewAuthService(t *testing.T) {
 		name    string
 		cost    int
 		wantErr error
+		issuer  TokenIssuer
 	}{
 		{
 			//Con este test comprobamos que: 1. El constructor termina sin error y devuelve un servicio
@@ -28,13 +29,22 @@ func TestNewAuthService(t *testing.T) {
 			name:    "Valid AuthService",
 			cost:    bcrypt.MinCost,
 			wantErr: nil,
+			issuer:  &MockTokenIssuer{},
 		},
 		{
 			name:    "Invalid AuthService",
 			cost:    invalidCost,
 			wantErr: bcrypt.InvalidCostError(invalidCost),
+			issuer:  &MockTokenIssuer{},
+		},
+		{
+			name:    "TokenIssuer nil",
+			cost:    bcrypt.MinCost,
+			wantErr: errNilTokenIssuer,
+			issuer:  nil,
 		},
 	}
+
 	for _, tt := range test {
 
 		t.Run(tt.name, func(t *testing.T) {
@@ -42,10 +52,9 @@ func TestNewAuthService(t *testing.T) {
 			//PREPARACIONES
 			//1. El repository
 			repoMock := MockUserRepository{}
-			tokenMock := MockTokenIssuer{}
 
 			//2. Creamos el servicio
-			service, err := NewAuthService(&repoMock, tt.cost, &tokenMock)
+			service, err := NewAuthService(&repoMock, tt.cost, tt.issuer)
 
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("error recibido = %v, se esperaba %v", err, tt.wantErr)
@@ -235,87 +244,87 @@ func TestAuthService_Login(t *testing.T) {
 		wantErr           error
 		wantCalled        bool
 		storedInvalidHash string
-		wantCalleIssuer   bool
+		wantCalledIssuer  bool
 		wantToken         string
-		wantTokenTLL      time.Time
+		wantExpiresAt     time.Time
 		issuerErr         error
 	}{
 		{
-			name:            "Valid login for User",
-			email:           `Mariojose@Gmail.com`,
-			wantEmail:       "mariojose@gmail.com",
-			passwordLogin:   `clave-segura-123`,
-			storedPassword:  `clave-segura-123`,
-			repoErr:         nil,
-			wantErr:         nil,
-			wantCalled:      true,
-			wantCalleIssuer: true,
-			wantToken:       accessToken,
-			wantTokenTLL:    expDateToken,
+			name:             "Valid login for User",
+			email:            `Mariojose@Gmail.com`,
+			wantEmail:        "mariojose@gmail.com",
+			passwordLogin:    `clave-segura-123`,
+			storedPassword:   `clave-segura-123`,
+			repoErr:          nil,
+			wantErr:          nil,
+			wantCalled:       true,
+			wantCalledIssuer: true,
+			wantToken:        accessToken,
+			wantExpiresAt:    expDateToken,
 		},
 		{
-			name:            "User not found",
-			email:           "Mariojose@Gmail.com",
-			wantEmail:       "mariojose@gmail.com",
-			passwordLogin:   "clave-segura-123",
-			storedPassword:  `clave-segura-123`,
-			repoErr:         domain.ErrUserNotFound,
-			wantErr:         domain.ErrInvalidCredentials,
-			wantCalled:      true,
-			wantCalleIssuer: false,
-			wantToken:       "",
-			wantTokenTLL:    time.Time{},
+			name:             "User not found",
+			email:            "Mariojose@Gmail.com",
+			wantEmail:        "mariojose@gmail.com",
+			passwordLogin:    "clave-segura-123",
+			storedPassword:   `clave-segura-123`,
+			repoErr:          domain.ErrUserNotFound,
+			wantErr:          domain.ErrInvalidCredentials,
+			wantCalled:       true,
+			wantCalledIssuer: false,
+			wantToken:        "",
+			wantExpiresAt:    time.Time{},
 		},
 		{
-			name:            "Invalid password",
-			email:           "Mariojose@Gmail.com",
-			wantEmail:       "mariojose@gmail.com",
-			passwordLogin:   "clave-segura-123456",
-			storedPassword:  `clave-segura-123`,
-			repoErr:         nil,
-			wantErr:         domain.ErrInvalidCredentials,
-			wantCalled:      true,
-			wantCalleIssuer: false,
-			wantToken:       "",
-			wantTokenTLL:    time.Time{},
+			name:             "Invalid password",
+			email:            "Mariojose@Gmail.com",
+			wantEmail:        "mariojose@gmail.com",
+			passwordLogin:    "clave-segura-123456",
+			storedPassword:   `clave-segura-123`,
+			repoErr:          nil,
+			wantErr:          domain.ErrInvalidCredentials,
+			wantCalled:       true,
+			wantCalledIssuer: false,
+			wantToken:        "",
+			wantExpiresAt:    time.Time{},
 		},
 		{
-			name:            "Repository failure",
-			email:           "Mariojose@Gmail.com",
-			wantEmail:       "mariojose@gmail.com",
-			passwordLogin:   "clave-segura-123",
-			storedPassword:  `clave-segura-123`,
-			repoErr:         errDummy,
-			wantErr:         errDummy,
-			wantCalled:      true,
-			wantCalleIssuer: false,
-			wantToken:       "",
-			wantTokenTLL:    time.Time{},
+			name:             "Repository failure",
+			email:            "Mariojose@Gmail.com",
+			wantEmail:        "mariojose@gmail.com",
+			passwordLogin:    "clave-segura-123",
+			storedPassword:   `clave-segura-123`,
+			repoErr:          errDummy,
+			wantErr:          errDummy,
+			wantCalled:       true,
+			wantCalledIssuer: false,
+			wantToken:        "",
+			wantExpiresAt:    time.Time{},
 		},
 		{
-			name:            "Exactly 72 bytes",
-			email:           "MARIOJOSE@Gmail.com",
-			wantEmail:       "mariojose@gmail.com",
-			passwordLogin:   strings.Repeat("a", 72),
-			storedPassword:  strings.Repeat("a", 72),
-			repoErr:         nil,
-			wantErr:         nil,
-			wantCalled:      true,
-			wantCalleIssuer: true,
-			wantToken:       accessToken,
-			wantTokenTLL:    expDateToken,
+			name:             "Exactly 72 bytes",
+			email:            "MARIOJOSE@Gmail.com",
+			wantEmail:        "mariojose@gmail.com",
+			passwordLogin:    strings.Repeat("a", 72),
+			storedPassword:   strings.Repeat("a", 72),
+			repoErr:          nil,
+			wantErr:          nil,
+			wantCalled:       true,
+			wantCalledIssuer: true,
+			wantToken:        accessToken,
+			wantExpiresAt:    expDateToken,
 		},
 		{
-			name:            "More than 72 bytes",
-			email:           "MARIOJOSE@Gmail.com",
-			passwordLogin:   strings.Repeat("a", 73),
-			storedPassword:  strings.Repeat("a", 72),
-			repoErr:         nil,
-			wantErr:         domain.ErrInvalidCredentials,
-			wantCalled:      false,
-			wantCalleIssuer: false,
-			wantToken:       "",
-			wantTokenTLL:    time.Time{},
+			name:             "More than 72 bytes",
+			email:            "MARIOJOSE@Gmail.com",
+			passwordLogin:    strings.Repeat("a", 73),
+			storedPassword:   strings.Repeat("a", 72),
+			repoErr:          nil,
+			wantErr:          domain.ErrInvalidCredentials,
+			wantCalled:       false,
+			wantCalledIssuer: false,
+			wantToken:        "",
+			wantExpiresAt:    time.Time{},
 		},
 		{
 			name:              "Hash malformed",
@@ -327,48 +336,48 @@ func TestAuthService_Login(t *testing.T) {
 			wantErr:           bcrypt.ErrHashTooShort,
 			wantCalled:        true,
 			storedInvalidHash: "hashInvalido",
-			wantCalleIssuer:   false,
+			wantCalledIssuer:  false,
 			wantToken:         "",
-			wantTokenTLL:      time.Time{},
+			wantExpiresAt:     time.Time{},
 		},
 		{
-			name:            "Recognizes ErrUserNotFound even when wrapped.",
-			email:           "Mariojose@Gmail.com",
-			wantEmail:       "mariojose@gmail.com",
-			passwordLogin:   "clave-segura-123",
-			storedPassword:  `clave-segura-123`,
-			repoErr:         fmt.Errorf("Error de dominio envuelto %w", domain.ErrUserNotFound),
-			wantErr:         domain.ErrInvalidCredentials,
-			wantCalled:      true,
-			wantCalleIssuer: false,
-			wantToken:       "",
-			wantTokenTLL:    time.Time{},
+			name:             "Recognizes ErrUserNotFound even when wrapped.",
+			email:            "Mariojose@Gmail.com",
+			wantEmail:        "mariojose@gmail.com",
+			passwordLogin:    "clave-segura-123",
+			storedPassword:   `clave-segura-123`,
+			repoErr:          fmt.Errorf("Error de dominio envuelto %w", domain.ErrUserNotFound),
+			wantErr:          domain.ErrInvalidCredentials,
+			wantCalled:       true,
+			wantCalledIssuer: false,
+			wantToken:        "",
+			wantExpiresAt:    time.Time{},
 		},
 		{
-			name:            "Using the reference hash",
-			email:           "  Mariojose@Gmail.com",
-			wantEmail:       "mariojose@gmail.com",
-			passwordLogin:   passwordReferenceHash,
-			repoErr:         domain.ErrUserNotFound,
-			wantErr:         domain.ErrInvalidCredentials,
-			wantCalled:      true,
-			wantCalleIssuer: false,
-			wantToken:       "",
-			wantTokenTLL:    time.Time{},
+			name:             "Using the reference hash",
+			email:            "  Mariojose@Gmail.com",
+			wantEmail:        "mariojose@gmail.com",
+			passwordLogin:    passwordReferenceHash,
+			repoErr:          domain.ErrUserNotFound,
+			wantErr:          domain.ErrInvalidCredentials,
+			wantCalled:       true,
+			wantCalledIssuer: false,
+			wantToken:        "",
+			wantExpiresAt:    time.Time{},
 		},
 		{
-			name:            "When issuing an access token",
-			email:           "  Mariojose@Gmail.com",
-			wantEmail:       "mariojose@gmail.com",
-			passwordLogin:   "clave-segura-123",
-			storedPassword:  `clave-segura-123`,
-			repoErr:         nil,
-			wantErr:         errDummyToken,
-			wantCalled:      true,
-			wantCalleIssuer: true,
-			wantToken:       "",
-			wantTokenTLL:    time.Time{},
-			issuerErr:       errDummyToken,
+			name:             "When issuing an access token",
+			email:            "  Mariojose@Gmail.com",
+			wantEmail:        "mariojose@gmail.com",
+			passwordLogin:    "clave-segura-123",
+			storedPassword:   `clave-segura-123`,
+			repoErr:          nil,
+			wantErr:          errDummyToken,
+			wantCalled:       true,
+			wantCalledIssuer: true,
+			wantToken:        "",
+			wantExpiresAt:    time.Time{},
+			issuerErr:        errDummyToken,
 		},
 	}
 
@@ -435,14 +444,14 @@ func TestAuthService_Login(t *testing.T) {
 
 			//comprobaciones del token
 
-			if tokenMock.called != tt.wantCalleIssuer {
-				t.Fatalf("se obtuvo %v y se esperaba %v", tokenMock.called, tt.wantCalleIssuer)
+			if tokenMock.called != tt.wantCalledIssuer {
+				t.Fatalf("se obtuvo %v y se esperaba %v", tokenMock.called, tt.wantCalledIssuer)
 			}
 			if authTokens.AccessToken != tt.wantToken {
 				t.Fatalf("se obtuvo %s y se esperaba %s", authTokens.AccessToken, tt.wantToken)
 			}
-			if !authTokens.ExpiresAt.Equal(tt.wantTokenTLL) {
-				t.Fatalf("se obtuvo %s y se esperaba %s", authTokens.ExpiresAt, tt.wantTokenTLL)
+			if !authTokens.ExpiresAt.Equal(tt.wantExpiresAt) {
+				t.Fatalf("se obtuvo %s y se esperaba %s", authTokens.ExpiresAt, tt.wantExpiresAt)
 			}
 
 		})

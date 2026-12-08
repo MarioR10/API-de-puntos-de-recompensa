@@ -8,11 +8,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/MarioR10/Proyecto-Go/internal/auth/repository"
 	"github.com/MarioR10/Proyecto-Go/internal/auth/service"
+	"github.com/MarioR10/Proyecto-Go/internal/auth/token"
 	"github.com/MarioR10/Proyecto-Go/internal/auth/transport"
 	"github.com/MarioR10/Proyecto-Go/internal/config"
 	"github.com/MarioR10/Proyecto-Go/internal/platform/database"
@@ -22,6 +24,9 @@ import (
 
 const (
 	minTimeOutValue = 1 * time.Second
+	maxTimeTTL      = 20 * time.Minute
+	minTimeTTL      = 5 * time.Minute
+	minLenForSecret = 32
 )
 
 func main() {
@@ -73,7 +78,10 @@ func run() error {
 	// El repositorio usa el pool, el servicio usa el repositorio y el handler usa el servicio.
 	userRepo := repository.NewUserRepository(pool)
 
-	authService, err := service.NewAuthService(userRepo, configurations.bcryptCost)
+	//Creamos el servicio emissor de JWT
+	tokenManager := token.NewManager(configurations.tokenConfig.secret, configurations.tokenConfig.ttl, configurations.tokenConfig.issuer)
+
+	authService, err := service.NewAuthService(userRepo, configurations.bcryptCost, tokenManager)
 	if err != nil {
 		return fmt.Errorf("creando servicio de autenticación: %w", err)
 	}
@@ -197,10 +205,18 @@ type serverConfig struct {
 	readHeaderTimeout time.Duration
 	writeTimeout      time.Duration
 }
+
+type tokenConfig struct {
+	secret []byte
+	ttl    time.Duration
+	issuer string
+}
+
 type runConfig struct {
 	databaseConfig database.ConfigDSN
 	bcryptCost     int
 	serverConfig   serverConfig
+	tokenConfig    tokenConfig
 }
 
 func loadRunConfigurations(cfg *config.Config) (runConfig, error) {
@@ -250,12 +266,30 @@ func loadRunConfigurations(cfg *config.Config) (runConfig, error) {
 		errs = append(errs, err)
 	}
 
+	//Validaciones para los campos del JWT
+	secret := []byte(cfg.GetString("auth.access_token.secret"))
+	if len(secret) < minLenForSecret {
+		errs = append(errs, fmt.Errorf("el secret con %d bytes no cumple con el minimo solicitado %d", len(secret), minLenForSecret))
+	}
+
+	ttl := cfg.GetDuration("auth.access_token.ttl")
+	if ttl < minTimeTTL || ttl > maxTimeTTL {
+		errs = append(errs, fmt.Errorf("el ttl no se encuentra entre los limites establecidos [%v,%v]", minTimeTTL, maxTimeTTL))
+	}
+
+	issuer := cfg.GetString("auth.access_token.issuer")
+	if strings.TrimSpace(issuer) == "" {
+		errs = append(errs, errors.New("issuer no puede ser vacio"))
+	}
+
 	//Unimos(envolvemos) todos los errores que salieron durante el proceso en un solo error, si no es nil devolvemos el error [ETAPA: DECISION]
 	//De esta forman devolvemos la unidad y luego podemos comparar donde necesitemos validar, con  errors.Is o .As
 	errJoin := errors.Join(errs...)
 	if errJoin != nil {
 		return runConfig{}, errJoin
 	} //si todos son nil, entonces errJoin es nil
+
+	//Armamos las dependencias necesarias para la autenticacion por JWT
 
 	//3. Creamos el objetos con las configuraciones ya validadas [ETAPA: ARMAR]
 	r := runConfig{
@@ -267,6 +301,11 @@ func loadRunConfigurations(cfg *config.Config) (runConfig, error) {
 			readTimeout:       readTimeout,
 			readHeaderTimeout: readHeaderTimeout,
 			writeTimeout:      writeTimeout,
+		},
+		tokenConfig: tokenConfig{
+			secret: secret,
+			ttl:    ttl,
+			issuer: issuer,
 		},
 	}
 	return r, nil

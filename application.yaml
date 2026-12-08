@@ -14,6 +14,10 @@ database:
     user: puntos
     dbname: puntos
     sslmode: disable
+auth:
+  access_token:
+    ttl: 15m
+    issuer: "API-de-puntos-de-recompensa"
 
 bcrypt:
   cost: 10 # costo  que se le pasa al metodo de bcrypt

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/MarioR10/Proyecto-Go/internal/auth/domain"
+	"github.com/MarioR10/Proyecto-Go/internal/auth/service"
 )
 
 type MockUserService struct {
@@ -13,6 +14,7 @@ type MockUserService struct {
 	calledLogin    bool
 	email          string
 	password       string
+	authTokens     service.AuthTokens
 }
 
 func (m *MockUserService) Register(ctx context.Context, email, password string) (domain.User, error) {
@@ -24,14 +26,14 @@ func (m *MockUserService) Register(ctx context.Context, email, password string) 
 	return m.user, nil
 }
 
-func (m *MockUserService) Login(ctx context.Context, email, password string) error {
+func (m *MockUserService) Login(ctx context.Context, email, password string) (service.AuthTokens, error) {
 
 	m.calledLogin = true
 	m.email = email
 	m.password = password
 
 	if m.err != nil {
-		return m.err
+		return service.AuthTokens{}, m.err
 	}
-	return nil
+	return m.authTokens, nil
 }

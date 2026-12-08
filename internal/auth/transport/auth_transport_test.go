@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/MarioR10/Proyecto-Go/internal/auth/domain"
+	"github.com/MarioR10/Proyecto-Go/internal/auth/service"
 	"github.com/google/uuid"
 )
 
@@ -352,30 +353,43 @@ func TestAuthHandler_Register(t *testing.T) {
 
 func TestAuthHandler_Login(t *testing.T) {
 
+	accessToken := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJteS1hdXRoLXNlcnZlciIsInN1YiI6ImpvaG4iLCJhdWQiOiJteS1hcGkiLCJqdGkiOiIwMTliOGYzZS00YzJhLTdkMWUtOWEzYi01ZjZjN2Q4ZTlhMGIiLCJpYXQiOjE3NjQ4NjAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.ZmlybWEtZmFsc2EtcGFyYS1wcnVlYmFzLTEyMzQ1Njc4OTA"
+	ttl := 15 * time.Minute
+	expDateToken := time.Now().Add(ttl) //ahora mas 15 min
+	tokenType := "Bearer"
 	validBody := `{"email": "mariotest@gmail.com", "password": "1234567"}`
 	dummyErr := errors.New("error")
+
 	test := []struct {
-		name            string
-		email           string
-		password        string
-		contentType     string
-		body            string
-		wantCode        int
-		wantCalled      bool
-		wantContentType string
-		wantProblem     errorResponse
-		bodyReader      io.Reader
-		serverErr       error
+		name             string
+		email            string
+		password         string
+		contentType      string
+		body             string
+		wantCode         int
+		wantCalled       bool
+		wantContentType  string
+		wantProblem      errorResponse
+		bodyReader       io.Reader
+		serverErr        error
+		wantToken        string
+		wantTokenType    string
+		wantExpiresIn    int
+		wantCacheControl string
 	}{
 		{
-			name:            "Login success",
-			email:           "mariotest@gmail.com",
-			password:        "1234567",
-			contentType:     "application/json",
-			body:            validBody,
-			wantCode:        http.StatusNoContent,
-			wantCalled:      true,
-			wantContentType: "",
+			name:             "Login success",
+			email:            "mariotest@gmail.com",
+			password:         "1234567",
+			contentType:      "application/json",
+			body:             validBody,
+			wantCode:         http.StatusOK,
+			wantCalled:       true,
+			wantContentType:  "application/json",
+			wantToken:        accessToken,
+			wantTokenType:    tokenType,
+			wantCacheControl: "no-store",
+			wantExpiresIn:    int(ttl.Seconds()),
 		},
 		{
 			name:        "Invalid credentials",
@@ -490,9 +504,20 @@ func TestAuthHandler_Login(t *testing.T) {
 			logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 			serviceMock := &MockUserService{
 				err: tt.serverErr,
+				authTokens: service.AuthTokens{
+					AccessToken: accessToken,
+					ExpiresAt:   expDateToken,
+				},
 			}
 			handler := NewAuthHandler(serviceMock, logger)
 			handler.Login(response, request)
+
+			//Respuesta esperada bajo el contrato del (RFC 6749)
+			type respuestaEsperada struct {
+				AccessToken string `json:"access_token"`
+				TokenType   string `json:"token_type"`
+				ExpiresIn   int    `json:"expires_in"`
+			}
 
 			//Validaciones para el caso login
 			if response.Code != tt.wantCode {
@@ -500,7 +525,7 @@ func TestAuthHandler_Login(t *testing.T) {
 			}
 
 			if serviceMock.calledLogin != tt.wantCalled {
-				t.Fatalf("se obtuvo %v al llamdo, se esperava %v", serviceMock.calledLogin, tt.wantCalled)
+				t.Fatalf("se obtuvo %v al llamdo, se esperaba %v", serviceMock.calledLogin, tt.wantCalled)
 			}
 
 			if response.Header().Get("Content-Type") != tt.wantContentType {
@@ -519,9 +544,32 @@ func TestAuthHandler_Login(t *testing.T) {
 
 			}
 
-			if tt.wantCode == http.StatusNoContent {
-				if response.Body.Len() != 0 {
-					t.Fatal("se esperaba un body vacio")
+			if tt.wantCode == http.StatusOK {
+
+				//Decodificar
+				resp := respuestaEsperada{}
+				err := json.NewDecoder(response.Body).Decode(&resp)
+				if err != nil {
+					t.Fatalf("Hubo un problema al decodificar el JSON : %s", err)
+				}
+
+				if resp.AccessToken != tt.wantToken {
+					t.Errorf("Access token obtenido: %s, esperado: %s", resp.AccessToken, tt.wantToken)
+				}
+
+				if resp.TokenType != tt.wantTokenType {
+					t.Errorf(" token type obtenido: %s, esperado: %s", resp.TokenType, tt.wantTokenType)
+
+				}
+
+				minExpiresIn := tt.wantExpiresIn - 1 // margen por el tiempo que pasa entre crear el token y calcular
+				maxExpiresIn := tt.wantExpiresIn
+				if resp.ExpiresIn < minExpiresIn || resp.ExpiresIn > maxExpiresIn {
+					t.Errorf("tiempo de expiración obtenido: %d, esperado entre %d y %d", resp.ExpiresIn, minExpiresIn, maxExpiresIn)
+				}
+
+				if response.Header().Get("Cache-Control") != tt.wantCacheControl {
+					t.Errorf("Cache-Control: %s, esperado: %s", response.Header().Get("Cache-Control"), tt.wantCacheControl)
 				}
 				return
 			}
